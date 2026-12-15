@@ -108,6 +108,24 @@ export function planogramCapacity(raw) {
   return cap;
 }
 
+/* Per-machine set prices from a planogram layout, in cents: { [productId]: cents } for slots that carry
+   `{ productId, price }`. The first readable price per product wins. Slots without a price are skipped, so the
+   catalog price (products/latest) stays the fallback. Read only; nothing here changes a price. */
+export function planogramPrices(raw) {
+  const out = {};
+  const walk = (node, depth) => {
+    if (!node || typeof node !== 'object' || depth > 8) return;
+    if (Array.isArray(node)) { node.forEach(n => walk(n, depth + 1)); return; }
+    if (node.productId != null && node.price != null && node.price !== '') {
+      const id = str(node.productId);
+      if (!(id in out)) { try { out[id] = money(node.price); } catch { /* unreadable: leave to the catalog */ } }
+    }
+    for (const v of Object.values(node)) if (v && typeof v === 'object') walk(v, depth + 1);
+  };
+  walk(raw, 0);
+  return out;
+}
+
 /* ---------- sales ---------- */
 export function normalizeSale(s, warn) {
   const id = str(s?.saleId);

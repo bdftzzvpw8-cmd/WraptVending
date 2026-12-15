@@ -7,7 +7,7 @@
    Every figure can be traced to its orders via view=orders.
    ===================================================================== */
 import { centralDay, addDays, dayRange, fmt } from './haha.mjs';
-import { saleFigures } from './haha-data.mjs';
+import { saleFigures, planogramPrices } from './haha-data.mjs';
 import { stockPercent, ALERT_RULES } from './haha-alerts.mjs';
 import { DEFAULT_SETTINGS } from './haha-statement.mjs';
 
@@ -20,6 +20,9 @@ function add(t, s) {
   return t;
 }
 const machineList = markets => Object.values(markets?.machines || {}).sort((a, b) => a.name.localeCompare(b.name));
+/* The set price of a product on a machine, in cents, before tax (the same basis as a sale item's `price`):
+   the machine's planogram price when the layout carries one, else the catalog price, else null. */
+const setPrice = (machinePrices, products, pid) => machinePrices[pid] ?? products?.products?.[pid]?.price ?? null;
 const productName = (products, inventory, pid) => products?.products?.[pid]?.name
   || Object.values(inventory?.machines || {}).map(m => m.products?.[pid]?.name).find(Boolean) || pid;
 
@@ -132,10 +135,12 @@ export function restock({ markets, inventory, planograms, products, settings = D
     const inv = inventory?.machines?.[m.id];
     if (!inv) continue;
     const cap = planograms?.machines?.[m.id]?.capacity || {};
+    const prices = planogramPrices(planograms?.machines?.[m.id]?.raw);
     const items = Object.entries(inv.products || {}).map(([pid, p]) => {
       const c = cap[pid] ?? null;
       const low = c ? p.stock < Math.ceil((c * pct) / 100) : p.stock <= units;
-      return { productId: pid, name: productName(products, inventory, pid), stock: p.stock, capacity: c, low, need: c ? Math.max(0, c - Math.max(0, p.stock)) : null };
+      return { productId: pid, name: productName(products, inventory, pid), stock: p.stock, capacity: c, low, need: c ? Math.max(0, c - Math.max(0, p.stock)) : null,
+        price: setPrice(prices, products, pid) };
     }).sort((a, b) => Number(b.low) - Number(a.low) || a.stock - b.stock);
     const due = items.some(i => i.low);
     if (due) {

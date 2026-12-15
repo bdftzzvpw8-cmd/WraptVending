@@ -2,7 +2,7 @@
      GET  ?view=summary[&format=text]                      fleet status, revenue today / 7 days / month, active alerts
      GET  ?view=sales&from=&to=[&market=]                  per machine × day, top products, refunds (≤ 93 days)
      GET  ?view=orders&day=[&market=][&product=][&refunds=1]  the raw sales behind any number
-     GET  ?view=restock                                    low items per machine + combined shopping list
+     GET  ?view=restock                                    low items per machine (with each item's set price, cents ex-tax) + combined shopping list
      GET  ?view=machine&id=                                stock by rack, recent sales, restocks, online history
      GET  ?view=statement&host=&month=YYYY-MM              host statement
      GET  ?view=config                                     hosts + settings (defaults until first save)

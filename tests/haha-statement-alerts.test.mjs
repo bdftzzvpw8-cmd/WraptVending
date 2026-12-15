@@ -156,6 +156,21 @@ test('restock: percent of capacity when known, units rule otherwise; combined sh
   assert.equal(r.shopping.find(s => s.productId === 'p2').units, 1); // topping up a due machine fully
 });
 
+test('restock: each item carries its set price in cents, machine planogram first, catalog second', () => {
+  const r = restock({
+    markets: { machines: { a: { id: 'a', name: 'A', online: true }, b: { id: 'b', name: 'B', online: true } } },
+    inventory: { machines: { a: { products: { p1: { stock: 2 }, p2: { stock: 7 } } }, b: { products: { p1: { stock: 2 }, p3: { stock: 9 } } } } },
+    planograms: { machines: { a: { capacity: { p1: 12 }, raw: { doors: [{ layers: [{ slots: [{ productId: 'p1', capacity: 12, price: '1.00' }] }] }] } } } },
+    products: { products: { p1: { name: 'Frappuccino', price: 425 }, p2: { name: 'Water', price: 150 }, p3: { name: 'Chips' } } },
+    settings: { restockPercent: 30, restockUnits: 2 },
+  });
+  const price = (mid, pid) => r.machines.find(m => m.id === mid).items.find(i => i.productId === pid).price;
+  assert.equal(price('a', 'p1'), 100);   // the machine's own slot price
+  assert.equal(price('a', 'p2'), 150);   // catalog
+  assert.equal(price('b', 'p1'), 425);   // no layout price on B: catalog
+  assert.equal(price('b', 'p3'), null);  // no price anywhere
+});
+
 test('every sales number traces back to its orders', () => {
   const list = [
     sale({ id: 'T1', at: '2026-10-27T15:00:00Z' }), sale({ id: 'T2', at: '2026-10-28T15:00:00Z', items: [['p2', 'Red Bull', 2, '3.75']] }),
