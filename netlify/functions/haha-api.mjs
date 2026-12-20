@@ -2,7 +2,8 @@
      GET  ?view=summary[&format=text]                      fleet status, revenue today / 7 days / month, active alerts
      GET  ?view=sales&from=&to=[&market=]                  per machine × day, top products, refunds (≤ 93 days)
      GET  ?view=orders&day=[&market=][&product=][&refunds=1]  the raw sales behind any number
-     GET  ?view=restock                                    low items per machine (with each item's set price, cents ex-tax) + combined shopping list
+     GET  ?view=restock                                    low items per machine (with each item's price, cents ex-tax, and `priceFrom`) + combined shopping list
+     GET  ?view=prices&id=                                 one machine's prices from every source, and its planogram as HAHA sent it
      GET  ?view=machine&id=                                stock by rack, recent sales, restocks, online history
      GET  ?view=statement&host=&month=YYYY-MM              host statement
      GET  ?view=config                                     hosts + settings (defaults until first save)
@@ -14,7 +15,7 @@
 import { dashKeyDenied } from './lib/dash-key.mjs';
 import { hahaStore, readJSON, centralDay, addDays, dayRange, isDay, isMonth, monthDays } from './lib/haha.mjs';
 import { readDays, prevMonth } from './lib/haha-data.mjs';
-import { summary, summaryText, summaryDays, salesRange, orders, restock, machine } from './lib/haha-views.mjs';
+import { summary, summaryText, summaryDays, salesRange, orders, restock, machine, prices } from './lib/haha-views.mjs';
 import { buildStatement, validateHosts, validateSettings, DEFAULT_HOSTS, DEFAULT_SETTINGS } from './lib/haha-statement.mjs';
 import { kickWorker, siteOf, STATE_KEY } from './lib/haha-sync-core.mjs';
 import { json } from './lib/wrapt-agents.mjs';
@@ -61,6 +62,15 @@ async function get(store, u) {
         readJSON(store, 'products/latest'), loadConfig(store),
       ]);
       return json({ updated: inventory?.updated || null, ...restock({ markets, inventory, planograms, products, settings: cfg.settings }) });
+    }
+    case 'prices': {
+      const id = p('id');
+      if (!id) return bad('id required');
+      const [markets, inventory, planograms, products] = await Promise.all([
+        readJSON(store, 'markets/latest'), readJSON(store, 'inventory/latest'), readJSON(store, 'planograms/latest'), readJSON(store, 'products/latest'),
+      ]);
+      const r = prices({ id, markets, inventory, planograms, products });
+      return r ? json(r) : json({ error: 'unknown machine' }, 404);
     }
     case 'machine': {
       const id = p('id');

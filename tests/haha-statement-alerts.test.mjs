@@ -1,9 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { normalizeSale, saleFigures, makeWarn, planogramCapacity } from '../netlify/functions/lib/haha-data.mjs';
+import { normalizeSale, saleFigures, makeWarn, planogramCapacity, pivotInventory } from '../netlify/functions/lib/haha-data.mjs';
 import { buildStatement, validateHosts, validateSettings } from '../netlify/functions/lib/haha-statement.mjs';
 import { evaluate, runAlerts, emailAlerts } from '../netlify/functions/lib/haha-alerts.mjs';
-import { restock, salesRange, orders, summary } from '../netlify/functions/lib/haha-views.mjs';
+import { restock, salesRange, orders, summary, prices } from '../netlify/functions/lib/haha-views.mjs';
 import { memoryStore, sale, withEnv } from './helpers.mjs';
 
 const norm = s => normalizeSale(s, makeWarn());
@@ -169,6 +169,26 @@ test('restock: each item carries its set price in cents, machine planogram first
   assert.equal(price('a', 'p2'), 150);   // catalog
   assert.equal(price('b', 'p1'), 425);   // no layout price on B: catalog
   assert.equal(price('b', 'p3'), null);  // no price anywhere
+  const from = (mid, pid) => r.machines.find(m => m.id === mid).items.find(i => i.productId === pid).priceFrom;
+  assert.deepEqual([from('a', 'p1'), from('a', 'p2'), from('b', 'p1'), from('b', 'p3')], ['planogram', 'catalog', 'catalog', null]);
+});
+
+test('prices: a per-machine inventory price wins, every source is shown, and the planogram comes back as sent', () => {
+  const machines = pivotInventory([{ productId: 'p1', productName: 'Coke', markets: [
+    { marketId: 'a', marketName: 'A', stock: 2, price: '2.50' }, { marketId: 'b', marketName: 'B', stock: 3 },
+  ] }], makeWarn());
+  const raw = { shelves: [{ goods: 'p1', amount: '9.99' }] }; // a shape the sync does not know
+  const base = {
+    markets: { machines: { a: { id: 'a', name: 'A' }, b: { id: 'b', name: 'B' } } }, inventory: { machines },
+    planograms: { machines: { b: { capacity: {}, raw } } }, products: { products: { p1: { name: 'Coke', price: 100, raw: { productId: 'p1', price: '1.00' } } } },
+  };
+  const a = prices({ id: 'a', ...base }), b = prices({ id: 'b', ...base });
+  assert.deepEqual([a.items[0].price, a.items[0].priceFrom, a.items[0].catalog], [250, 'inventory', 100]);
+  assert.deepEqual(a.from, { inventory: 1 });
+  assert.deepEqual([b.items[0].price, b.items[0].priceFrom, b.items[0].inventory], [100, 'catalog', null]);
+  assert.deepEqual(b.planogram, raw);
+  assert.ok(a.fields.inventory.includes('price') && !b.fields.inventory.includes('price'));
+  assert.equal(prices({ id: 'zz', ...base }), null);
 });
 
 test('every sales number traces back to its orders', () => {
