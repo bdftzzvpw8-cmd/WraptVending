@@ -20,9 +20,15 @@ function add(t, s) {
   return t;
 }
 const machineList = markets => Object.values(markets?.machines || {}).sort((a, b) => a.name.localeCompare(b.name));
-/* The set price of a product on a machine, in cents, before tax (the same basis as a sale item's `price`):
-   the machine's planogram price when the layout carries one, else the catalog price, else null. */
-const setPrice = (machinePrices, products, pid) => machinePrices[pid] ?? products?.products?.[pid]?.price ?? null;
+/* The price of a product on a machine, in cents, before tax (the same basis as a sale item's `price`), and where it
+   came from. 'inventory' and 'planogram' are the machine's own price; 'catalog' is HAHA's general product price, which
+   can differ from what the machine charges, so a reader must not treat it as the price set there. */
+function priceOf(pid, { inv, layout, products }) {
+  for (const [from, v] of [['inventory', inv?.products?.[pid]?.price], ['planogram', layout[pid]], ['catalog', products?.products?.[pid]?.price]]) {
+    if (v != null) return { price: v, priceFrom: from };
+  }
+  return { price: null, priceFrom: null };
+}
 const productName = (products, inventory, pid) => products?.products?.[pid]?.name
   || Object.values(inventory?.machines || {}).map(m => m.products?.[pid]?.name).find(Boolean) || pid;
 
@@ -140,7 +146,7 @@ export function restock({ markets, inventory, planograms, products, settings = D
       const c = cap[pid] ?? null;
       const low = c ? p.stock < Math.ceil((c * pct) / 100) : p.stock <= units;
       return { productId: pid, name: productName(products, inventory, pid), stock: p.stock, capacity: c, low, need: c ? Math.max(0, c - Math.max(0, p.stock)) : null,
-        price: setPrice(prices, products, pid) };
+        ...priceOf(pid, { inv, layout: prices, products }) };
     }).sort((a, b) => Number(b.low) - Number(a.low) || a.stock - b.stock);
     const due = items.some(i => i.low);
     if (due) {
@@ -158,6 +164,25 @@ export function restock({ markets, inventory, planograms, products, settings = D
     rule: { percent: pct, units, capacityKnown: out.some(m => m.items.some(i => i.capacity)) },
     machines: out.sort((a, b) => Number(b.due) - Number(a.due) || b.low - a.low),
     shopping: [...shop.values()].sort((a, b) => b.units - a.units || a.name.localeCompare(b.name)),
+  };
+}
+
+/* Where one machine's prices come from, for checking them against HAHA: every source side by side, and the planogram as
+   HAHA sent it. Read only. */
+export function prices({ id, markets, inventory, planograms, products }) {
+  const m = markets?.machines?.[id];
+  if (!m) return null;
+  const inv = inventory?.machines?.[id], raw = planograms?.machines?.[id]?.raw ?? null, layout = planogramPrices(raw);
+  const items = Object.keys(inv?.products || {}).map(pid => ({
+    productId: pid, name: productName(products, inventory, pid), ...priceOf(pid, { inv, layout, products }),
+    inventory: inv.products[pid].price ?? null, planogram: layout[pid] ?? null, catalog: products?.products?.[pid]?.price ?? null,
+  })).sort((a, b) => a.name.localeCompare(b.name));
+  const from = {};
+  for (const i of items) from[i.priceFrom ?? 'none'] = (from[i.priceFrom ?? 'none'] || 0) + 1;
+  return {
+    machine: { id: m.id, name: m.name }, from, items,
+    fields: { inventory: inv?.fields || [], product: [...new Set(Object.values(products?.products || {}).flatMap(p => Object.keys(p.raw || {})))].sort() },
+    planogram: raw,
   };
 }
 

@@ -70,7 +70,9 @@ export function normalizeProduct(p, warn) {
   };
 }
 
-/* ---------- inventory: GET /inventory/products is grouped by product → pivot to per machine ---------- */
+/* ---------- inventory: GET /inventory/products is grouped by product → pivot to per machine ----------
+   `fields` keeps the names HAHA used on its markets[] entries, so view=prices can show whether a per-machine price comes
+   with them; `price` is kept only when one does. */
 export function pivotInventory(list, warn) {
   const machines = {};
   for (const p of list) {
@@ -80,10 +82,12 @@ export function pivotInventory(list, warn) {
     for (const mk of p.markets) {
       const mid = str(mk?.marketId);
       if (!mid) { warn('inventory: markets[] entry without marketId skipped'); continue; }
-      const m = (machines[mid] ||= { name: str(mk.marketName) || mid, products: {} });
+      const m = (machines[mid] ||= { name: str(mk.marketName) || mid, fields: [], products: {} });
+      m.fields = [...new Set([...m.fields, ...Object.keys(mk)])].sort();
       m.products[pid] = {
         stock: int(mk.stock), name: str(p.productName) || null,
         racks: Array.isArray(mk.racks) ? mk.racks.map(r => ({ name: str(r?.name), stock: int(r?.stock) })) : [],
+        ...(mk.price != null && mk.price !== '' ? { price: cents(mk.price, warn, 'inventory.markets.price') } : {}),
       };
     }
   }
