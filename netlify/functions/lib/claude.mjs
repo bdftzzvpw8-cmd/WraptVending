@@ -41,8 +41,8 @@ export const isHaiku = model => /haiku/i.test(String(model || ''));
 // CLAUDE_SYNC_TIMEOUT_MS. Background callers (inbox extraction, drafts) pass their own longer timeoutMs.
 export const syncTimeoutMs = () => Math.max(1000, +(process.env.CLAUDE_SYNC_TIMEOUT_MS || 9500));
 
-/* body: a Messages API request body. Returns the parsed response JSON. */
-export async function claudeCall(body, { apiKey, timeoutMs = syncTimeoutMs(), now = new Date() } = {}) {
+/* body: a Messages API request body. Returns the parsed response JSON. beta: optional anthropic-beta header value. */
+export async function claudeCall(body, { apiKey, timeoutMs = syncTimeoutMs(), now = new Date(), beta = '' } = {}) {
   if (!apiKey) throw new Error('ANTHROPIC_API_KEY not set');
   await takeBudget(now);
   const deadline = Date.now() + timeoutMs;
@@ -50,7 +50,7 @@ export async function claudeCall(body, { apiKey, timeoutMs = syncTimeoutMs(), no
     const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), Math.max(1000, deadline - Date.now()));
     let r, j;
     try {
-      r = await fetch(API, { method: 'POST', signal: ctl.signal, headers: { 'content-type': 'application/json', 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' }, body: JSON.stringify(body) });
+      r = await fetch(API, { method: 'POST', signal: ctl.signal, headers: { 'content-type': 'application/json', 'x-api-key': apiKey, 'anthropic-version': '2023-06-01', ...(beta ? { 'anthropic-beta': beta } : {}) }, body: JSON.stringify(body) });
       j = await r.json().catch(() => null);
     } catch (e) { throw new Error(e.name === 'AbortError' ? `claude: timed out after ${Math.round(timeoutMs / 1000)}s` : `claude: ${e.message}`); }
     finally { clearTimeout(t); }

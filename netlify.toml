@@ -138,3 +138,12 @@ for = "/og.png"
 [functions."haha-webhook"]
   node_bundler = "esbuild"
 # --- /HAHA machines ---
+
+# --- new-business radar (lib/radar-core.mjs) ---
+[functions."radar"]
+  node_bundler = "esbuild"
+[functions."radar-run-background"]
+  node_bundler = "esbuild"
+[functions."radar-weekly"]
+  node_bundler = "esbuild"
+# --- /new-business radar ---

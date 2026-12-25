@@ -254,6 +254,7 @@ header{padding-top:calc(12px + env(safe-area-inset-top))}
   </div>
   <div id="moreMenu" role="menu" hidden>
     <button role="menuitem" id="btnRefresh">↻ Refresh leads</button>
+    <button role="menuitem" id="btnRadar" title="Businesses near home that just opened or are about to">⌖ New-business radar</button>
     <button role="menuitem" id="btnTheme" aria-label="Toggle dark mode">◐ Light / dark</button>
     <a role="menuitem" href="wrap-studio.html" target="_blank" rel="noopener">✎ Wrap Studio</a>
     <button role="menuitem" id="btnExport">⇩ Export CSV</button>
@@ -310,6 +311,16 @@ header{padding-top:calc(12px + env(safe-area-inset-top))}
         <span class="mono" style="font-size:11px;letter-spacing:.14em;color:var(--taupe);flex:1">MACHINES · HAHA 440</span>
       </div>
       <div id="machBody" aria-live="polite"></div>
+    </div>
+  </div>
+  <div id="radarView" role="dialog" aria-modal="true" aria-label="New-business radar" style="display:none;position:fixed;inset:0;z-index:88;background:var(--bg);overflow-y:auto">
+    <div style="max-width:560px;margin:0 auto;padding:14px 16px 60px">
+      <div style="display:flex;gap:10px;align-items:center;margin-bottom:14px">
+        <button class="refresh" id="radarClose">← Back</button>
+        <span class="mono" style="font-size:11px;letter-spacing:.14em;color:var(--taupe);flex:1">RADAR · NEW NEAR HOME</span>
+        <button class="refresh" id="radarScan" title="Look for new businesses now (takes a few minutes)">↻ Scan now</button>
+      </div>
+      <div id="radarBody" aria-live="polite"></div>
     </div>
   </div>
   <div id="opsView" role="dialog" aria-modal="true" aria-label="Ops — mileage and expenses" style="display:none;position:fixed;inset:0;z-index:88;background:var(--bg);overflow-y:auto">
@@ -2355,7 +2366,7 @@ function blitzRender(){
 $('btnBlitz').addEventListener('click',blitzStart);
 $('bzEnd').addEventListener('click',()=>{closeDlg('blitz');render();});
 /* ---------- dialogs: Escape closes, focus lands on Back, returns to where you were ---------- */
-const DLG={blitz:'bzEnd',opsView:'opsClose',mapView:'mapClose',addView:'addClose',machView:'machClose'};
+const DLG={blitz:'bzEnd',opsView:'opsClose',mapView:'mapClose',addView:'addClose',machView:'machClose',radarView:'radarClose'};
 let DLG_RET=null;
 function openDlg(id){DLG_RET=document.activeElement;const el=$(id);el.style.display='block';const b=$(DLG[id]);if(b)setTimeout(()=>b.focus(),30);}
 function closeDlg(id){$(id).style.display='none';if(id==='opsView')PENDING_RECEIPT=null; /* an un-added receipt scan must not attach to a later expense */if(DLG_RET&&DLG_RET.focus)DLG_RET.focus();DLG_RET=null;}
@@ -2616,6 +2627,79 @@ async function machLoad(){
 }
 $('btnMach').addEventListener('click',()=>{openDlg('machView');machLoad();});
 $('machClose').addEventListener('click',()=>closeDlg('machView'));
+
+/* ---------- new-business radar: leads near home that just opened / are about to (netlify/functions/radar.mjs) ---------- */
+let RADAR={items:[],lastRun:null,scheduleOn:false},RADAR_ALL=false,RADAR_POLL=null;
+const rNorm=s=>String(s||'').trim().toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+function radarDup(it){return LEADS.find(l=>!l.radar&&rNorm(l.data.company)===rNorm(it.name)&&rNorm(l.data.city)===rNorm(it.city))||null;}
+const R_STATUS={open:'Opened',opening:'Opening soon',permit:'Permit / license',announced:'Announced'};
+async function radarLoad(silent){
+  const box=$('radarBody');if(!silent)box.innerHTML='<div class="skel"></div>';
+  try{const r=await fetch(FN+'/radar'+(RADAR_ALL?'?all=1':''),{headers:{'X-Dash-Key':KEY},signal:tmo(12000)});if(!r.ok)throw new Error(r.status===401?'Key refused.':'HTTP '+r.status);RADAR=await r.json();}
+  catch(e){box.innerHTML='<p style="color:var(--red);font-size:14px">Could not load the radar: '+esc(e.message)+'</p>';return;}
+  radarRender();
+}
+function radarRender(){
+  const box=$('radarBody'),lr=RADAR.lastRun,items=RADAR.items||[];
+  const fresh=items.filter(i=>i.state==='new').length;
+  let h='<div class="mono" style="font-size:12px;margin-bottom:6px;color:var(--muted)">'+(lr?'Last scan '+esc(new Date(lr.at).toLocaleDateString('en-US',{weekday:'short',month:'short',day:'numeric'}))+' · '+fresh+' to look at':'No scan yet. Tap Scan now.')+' · Weekly scan '+(RADAR.scheduleOn?'ON (Mondays)':'OFF')+'</div>';
+  if(lr&&lr.notes&&lr.notes.length)h+='<div class="mono" style="font-size:11px;margin-bottom:12px;color:var(--taupe)">'+esc(lr.notes.join(' · '))+' · distances from '+esc(lr.home||'Spring Hill')+'</div>';
+  if(!items.length)h+='<div class="empty">'+(lr?'Nothing new near home this week.':'The radar looks for hotels, offices, plants, gyms, dealerships, medical and mid-rise apartments that just opened or are coming, closest first.')+'</div>';
+  h+=items.map(it=>{
+    const dup=radarDup(it),added=it.state==='added',dis=it.state==='dismissed'||it.state==='known';
+    const mi=it.miles!=null?'~'+it.miles+' mi'+(it.geoApprox?' (town centre)':''):'distance unknown';
+    const src=it.source&&/^https?:\/\//.test(it.source.url||'')?'<a href="'+esc(it.source.url)+'" target="_blank" rel="noopener noreferrer" style="color:var(--gold-deep)">'+esc(it.source.label==='web'?'Source':it.source.label)+' ↗</a>':'<span>'+esc(it.source&&it.source.label||'')+'</span>';
+    return '<div class="lead" style="'+(dis?'opacity:.55;':'')+'"><div style="padding:12px 14px">'
+      +'<div style="display:flex;justify-content:space-between;gap:10px;align-items:baseline"><b style="font-family:Archivo;font-size:16px">'+esc(it.name)+'</b><span class="mono" style="font-size:11px;color:var(--taupe);white-space:nowrap">FIT '+(+it.fit||0)+'</span></div>'
+      +'<div class="l-meta" style="margin-top:3px">'+esc(it.venue_type||it.type||'')+' · '+esc(it.city)+' · '+esc(mi)+'</div>'
+      +'<div class="l-meta">'+esc(R_STATUS[it.status]||it.status||'')+(it.date?' · '+esc(it.date):'')+(it.size?' · '+esc(it.size):'')+'</div>'
+      +(it.why?'<div style="font-size:14px;margin-top:6px">'+esc(it.why)+'</div>':'')
+      +(it.address?'<div class="l-meta" style="margin-top:4px">'+esc(it.address)+'</div>':'')
+      +'<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:10px">'
+      +(added?'<span class="mono" style="font-size:11px;color:var(--gold-deep)">ADDED TO PROSPECTS</span>'
+        :dup?'<span class="mono" style="font-size:11px;color:var(--taupe)">ALREADY A PROSPECT</span><button class="act" data-rfind="'+esc(it.id)+'">Find it</button>'
+        :'<button class="act" data-radd="'+esc(it.id)+'">+ Add to prospects</button>')
+      +(dis?'<button class="act" data-rstate="new" data-rid="'+esc(it.id)+'">Restore</button>':added?'':'<button class="act" data-rstate="dismissed" data-rid="'+esc(it.id)+'">Not a fit</button>')
+      +'<span style="flex:1"></span><span style="font-size:13px">'+src+'</span></div></div></div>';
+  }).join('');
+  h+='<button class="act" id="radarAll" style="width:100%;justify-content:center;padding:12px;margin-top:8px">'+(RADAR_ALL?'Hide dismissed':'Show dismissed and known')+'</button>';
+  box.innerHTML=h;
+}
+async function radarSet(it,state){
+  const was=it.state;it.state=state;radarRender();
+  try{const r=await fetch(FN+'/radar',{method:'POST',headers:{'X-Dash-Key':KEY,'Content-Type':'application/json'},body:JSON.stringify({id:it.id,state}),signal:tmo(8000)});if(!r.ok)throw new Error(r.status);}
+  catch(e){it.state=was;radarRender();toast('Could not save that on the radar. Check signal and try again.');return false;}
+  return true;
+}
+function radarAdd(it){
+  const dup=radarDup(it);if(dup&&!confirm(`"${dup.data.company}" in ${it.city} is already in the list. Add anyway?`))return;
+  const intel=['Radar '+todayISO()+': '+(it.why||''),it.size?'Size: '+it.size+'.':'',it.date?'Timing: '+it.date+' ('+(R_STATUS[it.status]||it.status)+').':'',it.source&&/^https?:\/\//.test(it.source.url||'')?'Source: '+it.source.url:''].filter(Boolean).join(' ').slice(0,600);
+  const rec={id:'fld-'+Date.now().toString(36),added:todayISO(),fit:Math.max(1,Math.min(100,+it.fit||70)),meta:{},company:it.name,venue_type:it.venue_type||'Office / coworking',city:it.city,address:it.address||'',phone:'',website:'',intel};
+  if(it.lat&&!it.geoApprox){rec.lat=it.lat;rec.lng=it.lng;}
+  FIELD.items=FIELD.items||[];FIELD.items.unshift(rec);saveField();
+  let cm={};try{cm=(JSON.parse(localStorage.getItem('w_cache')||'null')||{}).j?.meta||{};}catch(_){}
+  const lead=fieldLeads(cm).find(x=>x.id===rec.id);if(lead){LEADS.unshift(lead);fillSelects();}
+  radarSet(it,'added');toast('Added to prospects. Its card has the intro email ready.');
+}
+$('radarBody').addEventListener('click',e=>{
+  const b=e.target.closest('button');if(!b)return;
+  if(b.id==='radarAll'){RADAR_ALL=!RADAR_ALL;radarLoad();return;}
+  const find=id=>(RADAR.items||[]).find(x=>x.id===id);
+  if(b.dataset.radd){const it=find(b.dataset.radd);if(it)radarAdd(it);return;}
+  if(b.dataset.rstate){const it=find(b.dataset.rid);if(it)radarSet(it,b.dataset.rstate);return;}
+  if(b.dataset.rfind){const it=find(b.dataset.rfind);if(!it)return;closeDlg('radarView');FILTER='all';Q=it.name;$('q').value=Q;SHOWN=80;saveView();render();window.scrollTo(0,0);}
+});
+$('radarScan').addEventListener('click',async()=>{
+  const btn=$('radarScan');btn.disabled=true;const before=RADAR.lastRun&&RADAR.lastRun.at;
+  try{const r=await fetch(FN+'/radar',{method:'POST',headers:{'X-Dash-Key':KEY,'Content-Type':'application/json'},body:JSON.stringify({run:true}),signal:tmo(10000)});if(r.status!==202&&!r.ok)throw new Error((await r.json().catch(()=>({}))).error||('HTTP '+r.status));}
+  catch(e){btn.disabled=false;toast('Could not start the scan: '+e.message);return;}
+  toast('Scanning. It takes a few minutes; this page updates when it finishes.');
+  let n=0;clearInterval(RADAR_POLL);
+  RADAR_POLL=setInterval(async()=>{n++;if($('radarView').style.display!=='block'||n>20){clearInterval(RADAR_POLL);btn.disabled=false;return;}
+    await radarLoad(true);if(RADAR.lastRun&&RADAR.lastRun.at!==before){clearInterval(RADAR_POLL);btn.disabled=false;toast('Radar scan finished.');}},30000);
+});
+$('btnRadar').addEventListener('click',()=>{openDlg('radarView');radarLoad();});
+$('radarClose').addEventListener('click',()=>{clearInterval(RADAR_POLL);$('radarScan').disabled=false;closeDlg('radarView');});
 
 /* ---------- territory map (Leaflet, lazy-loaded) ---------- */
 let MAP=null,MAPLAYER=null,MYMARK=null,LEAFLET_LOADING=false;
